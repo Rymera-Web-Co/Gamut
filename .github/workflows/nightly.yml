@@ -6,8 +6,8 @@ on:
     - cron: '0 12 * * *'
   workflow_dispatch:
 
-# Serialize nightly runs; never cancel an in-progress build (a cancelled run
-# could delete the `nightly` release in cleanup and leave nothing published).
+# Serialize nightly runs; never cancel an in-progress run (a cancelled promote
+# could delete the `nightly` release and leave nothing published).
 concurrency:
   group: nightly
   cancel-in-progress: false
@@ -39,10 +39,10 @@ jobs:
             echo "should_build=true" >> "$GITHUB_OUTPUT"
           fi
 
-  # Delete the previous rolling release + its tag so stale assets and an old
-  # latest.json manifest don't linger alongside the fresh ones.
+  # Clear any staging release left by an earlier failed run.
+  # See docs/features/updates.md#how-nightlies-are-delivered
   cleanup:
-    name: Cleanup previous nightly
+    name: Cleanup previous staging
     needs: guard
     if: needs.guard.outputs.should_build == 'true'
     runs-on: ubuntu-latest
@@ -51,11 +51,11 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release delete nightly --repo "${{ github.repository }}" --cleanup-tag --yes || true
+        run: gh release delete nightly-staging --repo "${{ github.repository }}" --cleanup-tag --yes || true
 
   build:
     name: Build (${{ matrix.name }})
-    needs: cleanup
+    needs: [guard, cleanup]
     if: needs.guard.outputs.should_build == 'true'
     permissions:
       contents: write
@@ -167,12 +167,60 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_PATH: ${{ runner.temp }}/apple_api_key.p8
         with:
-          # Publish to the fixed rolling `nightly` tag as a prerelease.
-          tagName: nightly
-          releaseName: "Gamut Nightly"
+          # Stage first; the promote job swaps it to `nightly` once all builds pass.
+          tagName: nightly-staging
+          releaseName: "Gamut Nightly (staging)"
           releaseDraft: false
           prerelease: true
           args: ${{ matrix.args }}
+
+  # Promote staging to `nightly` only when every platform built.
+  # See docs/features/updates.md#how-nightlies-are-delivered
+  promote:
+    name: Promote staging to nightly
+    needs: [guard, build]
+    if: needs.guard.outputs.should_build == 'true' && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Verify staging manifest covers every platform
+        run: |
+          set -euo pipefail
+          gh release download nightly-staging --repo "$REPO" -p latest.json -D "$RUNNER_TEMP"
+          manifest="$RUNNER_TEMP/latest.json"
+          missing=0
+          for key in darwin-aarch64 darwin-x86_64 linux-x86_64 windows-x86_64; do
+            if ! jq -e --arg k "$key" '.platforms[$k].url and .platforms[$k].signature' "$manifest" >/dev/null; then
+              echo "::error::latest.json has no '$key' entry"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ]
+
+      - name: Point manifest URLs at the nightly tag
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/latest.json"
+          sed -i 's#/releases/download/nightly-staging/#/releases/download/nightly/#g' "$manifest"
+          if grep -q 'nightly-staging' "$manifest"; then
+            echo "::error::latest.json still references nightly-staging"
+            exit 1
+          fi
+          gh release upload nightly-staging "$manifest" --repo "$REPO" --clobber
+
+      - name: Swap staging in as nightly
+        run: |
+          set -euo pipefail
+          gh release delete nightly --repo "$REPO" --cleanup-tag --yes || true
+          gh api -X POST "repos/$REPO/git/refs" \
+            -f ref=refs/tags/nightly -f sha="${{ github.sha }}" >/dev/null
+          gh release edit nightly-staging --repo "$REPO" \
+            --tag nightly --target "${{ github.sha }}" --title "Gamut Nightly" --prerelease
+          gh api -X DELETE "repos/$REPO/git/refs/tags/nightly-staging" || true
 
 # NOTE: nightly builds never touch the Homebrew cask. The cask is published
 # manually from a maintainer's machine for stable/alpha release tags only (see

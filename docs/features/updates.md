@@ -70,9 +70,30 @@ https://github.com/Rymera-Web-Co/Gamut/releases/download/nightly/latest.json
 This URL works for a **prerelease** because it references the tag directly,
 sidestepping the `releases/latest` 404 caveat below — `releases/latest` only
 resolves to non-prerelease releases, but `releases/download/<tag>/…` resolves to
-whatever the `nightly` tag currently points at. Each scheduled run overwrites
-that tag's assets (including `latest.json`), so installs on the nightly channel
-always see the most recent build.
+whatever the `nightly` tag currently points at.
+
+A run replaces `nightly` only when every platform builds. The workflow
+(`.github/workflows/nightly.yml`) does this in stages:
+
+1. **Cleanup** deletes any `nightly-staging` release left by an earlier failed run.
+   It does not touch `nightly`.
+2. **Build** jobs publish to the `nightly-staging` prerelease, one platform at a
+   time. `tauri-action` merges each platform into the staging `latest.json`.
+3. **Promote** runs only when all build jobs succeed. It:
+   - checks that the staging `latest.json` has an entry with a URL and signature
+     for `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64` and `windows-x86_64`;
+   - rewrites the manifest URLs from `nightly-staging` to `nightly`;
+   - deletes the old `nightly` release, creates the `nightly` tag at the built
+     commit, and moves the staging release onto that tag.
+
+If one platform fails (for example, macOS notarization), the previous `nightly`
+release stays in place for all platforms. Its `targetCommitish` still names the
+old commit, so the next scheduled run builds again.
+
+The earlier workflow deleted `nightly` before the builds ran. When the macOS jobs
+failed, the new manifest had no `darwin-*` entries. macOS installs then failed with
+*"None of the fallback platforms … were found in the response `platforms`
+object"*.
 
 Nightly packages are signed with the **same minisign keypair** as stable builds,
 so the existing public key in `tauri.conf.json` (`plugins.updater.pubkey`)
