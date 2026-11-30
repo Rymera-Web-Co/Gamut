@@ -60,7 +60,8 @@ instead: it reads the saved `pref.updateChannel` setting and picks the matching
 
 Nightly builds run on a schedule (10pm Australia/Brisbane) for all four targets
 — macOS arm64/x64, Linux x64, Windows x64 — and are published as a **rolling
-GitHub prerelease** under a fixed `nightly` tag that is recreated on each run.
+GitHub prerelease** under a fixed `nightly` tag. A run replaces it only when
+every platform builds (see the stages below).
 The nightly updater polls a manifest pinned to that tag:
 
 ```
@@ -88,7 +89,13 @@ A run replaces `nightly` only when every platform builds. The workflow
 
 If one platform fails (for example, macOS notarization), the previous `nightly`
 release stays in place for all platforms. Its `targetCommitish` still names the
-old commit, so the next scheduled run builds again.
+old commit, so the next scheduled run builds again. Until all four platforms
+build, no platform gets a new nightly.
+
+If the promote job fails part-way, re-run it. It deletes any orphan `nightly`
+tag before it creates the tag again. For a few seconds during each promote, the
+`nightly` manifest returns 404. An update check in that window shows an error and
+the next check succeeds.
 
 The earlier workflow deleted `nightly` before the builds ran. When the macOS jobs
 failed, the new manifest had no `darwin-*` entries. macOS installs then failed with

@@ -51,7 +51,9 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release delete nightly-staging --repo "${{ github.repository }}" --cleanup-tag --yes || true
+        run: |
+          gh release delete nightly-staging --repo "${{ github.repository }}" --cleanup-tag --yes || true
+          gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/nightly-staging" 2>/dev/null || true
 
   build:
     name: Build (${{ matrix.name }})
@@ -61,7 +63,7 @@ jobs:
       contents: write
     strategy:
       fail-fast: false
-      # Serialize the matrix: every job publishes to the same fixed `nightly`
+      # Serialize the matrix: every job publishes to the same `nightly-staging`
       # release (and overwrites the shared latest.json), so running them
       # concurrently races on the release's asset list — one job deletes an
       # asset another is mid-upload on, surfacing as a 404 "Not Found -
@@ -154,7 +156,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Same updater signing secrets as release.yml — tauri-action signs the
-          # update package and uploads latest.json to the `nightly` release.
+          # update package and uploads latest.json to the `nightly-staging` release.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # macOS Developer ID signing + notarization — see release.yml for the
@@ -216,10 +218,18 @@ jobs:
         run: |
           set -euo pipefail
           gh release delete nightly --repo "$REPO" --cleanup-tag --yes || true
+          # Also drop an orphan tag from an earlier partial promote, so a re-run recovers.
+          gh api -X DELETE "repos/$REPO/git/refs/tags/nightly" 2>/dev/null || true
           gh api -X POST "repos/$REPO/git/refs" \
             -f ref=refs/tags/nightly -f sha="${{ github.sha }}" >/dev/null
-          gh release edit nightly-staging --repo "$REPO" \
-            --tag nightly --target "${{ github.sha }}" --title "Gamut Nightly" --prerelease
+          for attempt in 1 2 3; do
+            if gh release edit nightly-staging --repo "$REPO" \
+              --tag nightly --target "${{ github.sha }}" --title "Gamut Nightly" --prerelease; then
+              break
+            fi
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep 10
+          done
           gh api -X DELETE "repos/$REPO/git/refs/tags/nightly-staging" || true
 
 # NOTE: nightly builds never touch the Homebrew cask. The cask is published
