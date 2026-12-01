@@ -198,6 +198,12 @@ async function openTerminalLink(uri: string) {
   openExternal(uri);
 }
 
+/** Open a clicked terminal URL on cmd/ctrl-click only, so plain clicks still select. */
+function onUrlClick(event: MouseEvent, uri: string) {
+  if (!(event.metaKey || event.ctrlKey)) return;
+  void openTerminalLink(uri);
+}
+
 /**
  * Activate a clickable file path from terminal output (#255), mirroring
  * {@link openTerminalLink}. Relative paths resolve against the pane's cwd; the
@@ -362,6 +368,8 @@ export function useTerminalSessions({
       theme: xtermTheme(theme),
       minimumContrastRatio: xtermContrast(theme),
       allowProposedApi: true,
+      // OSC 8 hyperlinks. See docs/features/terminal.md#links.
+      linkHandler: { activate: onUrlClick },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -369,12 +377,7 @@ export function useTerminalSessions({
     // app's other shortcuts) so plain clicks and drag-selection are undisturbed;
     // hover still underlines and shows the pointer cursor. PR links resolve
     // in-app, others open in the browser (#51). Disposed with the terminal.
-    term.loadAddon(
-      new WebLinksAddon((event, uri) => {
-        if (!(event.metaKey || event.ctrlKey)) return;
-        void openTerminalLink(uri);
-      }),
-    );
+    term.loadAddon(new WebLinksAddon(onUrlClick));
     term.open(el);
     // Paste is left entirely to xterm's built-in handler: it reads the clipboard
     // text and emits the bracketed-paste frame (ESC[200~ … ESC[201~) to the PTY.

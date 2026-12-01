@@ -69,6 +69,17 @@ long-running build or `tail -f` keeps going while the terminal is hidden.
 When nothing is open: *"No terminals open"* (or a prompt to add a repo / bind a folder
 first).
 
+## Links
+
+- Hold ⌘ (Ctrl on Windows and Linux) and click a link to open it. A plain click selects text.
+- The app finds two kinds of URL links:
+  - Plain `http(s)` URLs in the output text (the web-links addon).
+  - OSC 8 hyperlinks, which programs such as some CLIs send with their own link text.
+- Both kinds use the same click handler. The xterm `linkHandler` option sets the handler
+  for OSC 8 links. Without this option, xterm calls `window.confirm()`. The webview
+  ignores that call, so the click does nothing.
+- Only `http` and `https` OSC 8 links are clickable.
+
 ## Session restore
 
 The terminal **layout** — your terminals in order, with their splits, working
