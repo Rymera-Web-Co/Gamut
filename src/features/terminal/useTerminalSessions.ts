@@ -26,6 +26,7 @@ import { attachLinkHighlighter, linkColor, type LinkHighlighter } from "./linkHi
 import { PANE_DIVIDER, paneSlots } from "./paneLayout";
 import { notifyTerminalEvent, type NotifyTarget } from "./notify";
 import { registerPathLinkProvider, stripLineSuffix } from "./pathLinks";
+import { makeUrlLinkHandler } from "./urlLinks";
 import { setPendingCommand, takePendingCommand } from "./pendingCommands";
 import { filePathsForShell } from "./sendToTerminal";
 import { FONT_FAMILY, xtermContrast, xtermTheme } from "./terminalTheme";
@@ -198,12 +199,6 @@ async function openTerminalLink(uri: string) {
   openExternal(uri);
 }
 
-/** Open a clicked terminal URL on cmd/ctrl-click only, so plain clicks still select. */
-function onUrlClick(event: MouseEvent, uri: string) {
-  if (!(event.metaKey || event.ctrlKey)) return;
-  void openTerminalLink(uri);
-}
-
 /**
  * Activate a clickable file path from terminal output (#255), mirroring
  * {@link openTerminalLink}. Relative paths resolve against the pane's cwd; the
@@ -360,6 +355,7 @@ export function useTerminalSessions({
     // Read preferences at creation time; new panes pick up changes, existing
     // ones keep their settings until recreated.
     const prefs = useSettings.getState().values;
+    const urlLinks = makeUrlLinkHandler(el, (uri) => void openTerminalLink(uri));
     const term = new Terminal({
       fontSize: prefs.terminalFontSize,
       fontFamily: prefs.terminalFontFamily || FONT_FAMILY,
@@ -369,7 +365,7 @@ export function useTerminalSessions({
       minimumContrastRatio: xtermContrast(theme),
       allowProposedApi: true,
       // OSC 8 hyperlinks. See docs/features/terminal.md#links.
-      linkHandler: { activate: onUrlClick },
+      linkHandler: urlLinks,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -377,7 +373,7 @@ export function useTerminalSessions({
     // app's other shortcuts) so plain clicks and drag-selection are undisturbed;
     // hover still underlines and shows the pointer cursor. PR links resolve
     // in-app, others open in the browser (#51). Disposed with the terminal.
-    term.loadAddon(new WebLinksAddon(onUrlClick));
+    term.loadAddon(new WebLinksAddon(urlLinks.activate));
     term.open(el);
     // Paste is left entirely to xterm's built-in handler: it reads the clipboard
     // text and emits the bracketed-paste frame (ESC[200~ … ESC[201~) to the PTY.
