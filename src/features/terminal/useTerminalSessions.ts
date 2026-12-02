@@ -26,6 +26,7 @@ import { attachLinkHighlighter, linkColor, type LinkHighlighter } from "./linkHi
 import { PANE_DIVIDER, paneSlots } from "./paneLayout";
 import { notifyTerminalEvent, type NotifyTarget } from "./notify";
 import { registerPathLinkProvider, stripLineSuffix } from "./pathLinks";
+import { makeUrlLinkHandler } from "./urlLinks";
 import { setPendingCommand, takePendingCommand } from "./pendingCommands";
 import { filePathsForShell } from "./sendToTerminal";
 import { FONT_FAMILY, xtermContrast, xtermTheme } from "./terminalTheme";
@@ -354,6 +355,7 @@ export function useTerminalSessions({
     // Read preferences at creation time; new panes pick up changes, existing
     // ones keep their settings until recreated.
     const prefs = useSettings.getState().values;
+    const urlLinks = makeUrlLinkHandler(el, (uri) => void openTerminalLink(uri));
     const term = new Terminal({
       fontSize: prefs.terminalFontSize,
       fontFamily: prefs.terminalFontFamily || FONT_FAMILY,
@@ -362,6 +364,8 @@ export function useTerminalSessions({
       theme: xtermTheme(theme),
       minimumContrastRatio: xtermContrast(theme),
       allowProposedApi: true,
+      // OSC 8 hyperlinks. See docs/features/terminal.md#links.
+      linkHandler: urlLinks,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -369,12 +373,7 @@ export function useTerminalSessions({
     // app's other shortcuts) so plain clicks and drag-selection are undisturbed;
     // hover still underlines and shows the pointer cursor. PR links resolve
     // in-app, others open in the browser (#51). Disposed with the terminal.
-    term.loadAddon(
-      new WebLinksAddon((event, uri) => {
-        if (!(event.metaKey || event.ctrlKey)) return;
-        void openTerminalLink(uri);
-      }),
-    );
+    term.loadAddon(new WebLinksAddon(urlLinks.activate));
     term.open(el);
     // Paste is left entirely to xterm's built-in handler: it reads the clipboard
     // text and emits the bracketed-paste frame (ESC[200~ … ESC[201~) to the PTY.
