@@ -60,7 +60,8 @@ instead: it reads the saved `pref.updateChannel` setting and picks the matching
 
 Nightly builds run on a schedule (10pm Australia/Brisbane) for all four targets
 — macOS arm64/x64, Linux x64, Windows x64 — and are published as a **rolling
-GitHub prerelease** under a fixed `nightly` tag that is recreated on each run.
+GitHub prerelease** under a fixed `nightly` tag. A run replaces it only when
+every platform builds (see the stages below).
 The nightly updater polls a manifest pinned to that tag:
 
 ```
@@ -70,9 +71,36 @@ https://github.com/Rymera-Web-Co/Gamut/releases/download/nightly/latest.json
 This URL works for a **prerelease** because it references the tag directly,
 sidestepping the `releases/latest` 404 caveat below — `releases/latest` only
 resolves to non-prerelease releases, but `releases/download/<tag>/…` resolves to
-whatever the `nightly` tag currently points at. Each scheduled run overwrites
-that tag's assets (including `latest.json`), so installs on the nightly channel
-always see the most recent build.
+whatever the `nightly` tag currently points at.
+
+A run replaces `nightly` only when every platform builds. The workflow
+(`.github/workflows/nightly.yml`) does this in stages:
+
+1. **Cleanup** deletes any `nightly-staging` release left by an earlier failed run.
+   It does not touch `nightly`.
+2. **Build** jobs publish to the `nightly-staging` prerelease, one platform at a
+   time. `tauri-action` merges each platform into the staging `latest.json`.
+3. **Promote** runs only when all build jobs succeed. It:
+   - checks that the staging `latest.json` has an entry with a URL and signature
+     for `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64` and `windows-x86_64`;
+   - rewrites the manifest URLs from `nightly-staging` to `nightly`;
+   - deletes the old `nightly` release, creates the `nightly` tag at the built
+     commit, and moves the staging release onto that tag.
+
+If one platform fails (for example, macOS notarization), the previous `nightly`
+release stays in place for all platforms. Its `targetCommitish` still names the
+old commit, so the next scheduled run builds again. Until all four platforms
+build, no platform gets a new nightly.
+
+If the promote job fails part-way, re-run it. It deletes any orphan `nightly`
+tag before it creates the tag again. For a few seconds during each promote, the
+`nightly` manifest returns 404. An update check in that window shows an error and
+the next check succeeds.
+
+The earlier workflow deleted `nightly` before the builds ran. When the macOS jobs
+failed, the new manifest had no `darwin-*` entries. macOS installs then failed with
+*"None of the fallback platforms … were found in the response `platforms`
+object"*.
 
 Nightly packages are signed with the **same minisign keypair** as stable builds,
 so the existing public key in `tauri.conf.json` (`plugins.updater.pubkey`)
